@@ -45,7 +45,7 @@ class SemanticCacheEngine:
         query = VectorQuery(
             vector=vec,
             vector_field_name="prompt_embedding",
-            return_fields=["original_prompt", "response_text", "model"],
+            return_fields=["original_prompt", "response_text", "model", "prompt_tokens", "completion_tokens"],
             num_results=1,
             filter_expression=Tag("context_hash") == ctx_hash,
         )
@@ -74,7 +74,6 @@ class SemanticCacheEngine:
         temperature: float = 0.0, max_tokens: int | None = None, prompt_tokens: int = 0,
         completion_tokens: int = 0, finish_reason: str = "stop", precomputed_embedding: list[float] | None = None,
     ) -> str:
-        # Evict least-used/oldest entry if cache reached max_entries
         while len(self.index.client.keys("cache_entry:*")) >= self.max_entries:
             victim = pick_victim(self.index.client)
             if not victim:
@@ -102,7 +101,6 @@ class SemanticCacheEngine:
         return keys[0]
 
     def clear(self, model: str | None = None) -> int:
-        """Clears all cached entries, or only entries for a specific model."""
         keys = self.index.client.keys("cache_entry:*")
         if model:
             keys = [

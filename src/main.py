@@ -3,11 +3,13 @@ import os
 import time
 import uuid
 from dotenv import load_dotenv
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Response
 from fastapi.responses import JSONResponse, StreamingResponse
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from pydantic import BaseModel
 
 from src.cache.engine import SemanticCacheEngine
+from src.metrics import MetricsTracker
 from src.proxy.router import call_gemini, get_openai_compat_provider, stream_gemini
 
 load_dotenv(override=True)
@@ -19,6 +21,7 @@ cache = SemanticCacheEngine(
     default_ttl=int(os.getenv("DEFAULT_TTL_SECONDS", 86400)),
     max_entries=int(os.getenv("MAX_CACHE_ENTRIES", 100)),
 )
+metrics = MetricsTracker()
 
 
 class Message(BaseModel):
@@ -51,9 +54,14 @@ def format_json(model: str, text: str, p_tok: int = 0, c_tok: int = 0) -> dict:
     }
 
 
+@app.get("/metrics")
+def prometheus_metrics():
+    return Response(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)
+
+
 @app.get("/cache/stats")
 def stats():
-    return cache.stats()
+    return {**cache.stats(), **metrics.summary()}
 
 
 @app.delete("/cache")
@@ -68,6 +76,7 @@ def clear_model(model_name: str):
 
 @app.post("/v1/chat/completions")
 async def chat_completions(req: ChatRequest, x_cache_threshold: float | None = Header(default=None)):
+    t0 = time.perf_counter()
     sys_prompt = "\n".join(m.content for m in req.messages if m.role == "system")
     users = [m.content for m in req.messages if m.role == "user"]
     if not users:
@@ -78,8 +87,12 @@ async def chat_completions(req: ChatRequest, x_cache_threshold: float | None = H
 
     # PATH A: CACHE HIT
     if hit["hit"]:
-        ans = hit["data"]["response_text"]
+        data = hit["data"]
+        ans = data["response_text"]
+        saved = int(data.get("prompt_tokens") or 0) + int(data.get("completion_tokens") or 0)
+        metrics.record("HIT", req.model, time.perf_counter() - t0, saved_tokens=saved)
         headers = {"X-Cache": "HIT", "X-Cache-Similarity": str(hit["similarity"])}
+
         if req.stream:
             async def instant():
                 cid = f"chatcmpl-{uuid.uuid4().hex[:10]}"
@@ -110,8 +123,10 @@ async def chat_completions(req: ChatRequest, x_cache_threshold: float | None = H
                         chunks.append(piece)
                         yield sse(cid, req.model, piece)
             yield sse(cid, req.model, done=True)
+            metrics.record("MISS", req.model, time.perf_counter() - t0)
             if full := "".join(chunks).strip():
-                cache.store(prompt, full, req.model, sys_prompt, req.temperature, req.max_tokens, precomputed_embedding=hit["embedding"])
+                p_est, c_est = max(1, len(prompt) // 4), max(1, len(full) // 4)
+                cache.store(prompt, full, req.model, sys_prompt, req.temperature, req.max_tokens, p_est, c_est, precomputed_embedding=hit["embedding"])
 
         return StreamingResponse(stream_and_store(), media_type="text/event-stream", headers=headers)
 
@@ -129,6 +144,7 @@ async def chat_completions(req: ChatRequest, x_cache_threshold: float | None = H
     except Exception as err:
         raise HTTPException(status_code=502, detail=f"Provider error: {err}")
 
+    metrics.record("MISS", req.model, time.perf_counter() - t0)
     if ans.strip():
         cache.store(prompt, ans, req.model, sys_prompt, req.temperature, req.max_tokens, p_tok, c_tok, precomputed_embedding=hit["embedding"])
 
