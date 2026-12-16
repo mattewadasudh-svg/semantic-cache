@@ -1,0 +1,38 @@
+{
+  "model": "gemini-3.5-flash-lite",
+  "thresholds": {
+    "0.8": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "false_positives": 0
+    },
+    "0.85": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "false_positives": 0
+    },
+    "0.9": {
+      "precision": 1.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "false_positives": 0
+    }
+  },
+  "live_stats": {
+    "cached_entries": 3,
+    "max_entries": 100,
+    "similarity_threshold": 0.85,
+    "default_ttl_seconds": 86400,
+    "total_requests": 15,
+    "hits": 4,
+    "misses": 11,
+    "hit_rate_percent": 26.7,
+    "avg_hit_latency_ms": 707.8,
+    "avg_miss_latency_ms": 5840.5,
+    "speedup_factor": "8.25x",
+    "tokens_saved": 176,
+    "estimated_cost_saved_usd": 5.3e-05
+  }
+}

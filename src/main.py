@@ -75,7 +75,11 @@ def clear_model(model_name: str):
 
 
 @app.post("/v1/chat/completions")
-async def chat_completions(req: ChatRequest, x_cache_threshold: float | None = Header(default=None)):
+async def chat_completions(
+    req: ChatRequest,
+    x_cache_threshold: float | None = Header(default=None),
+    x_cache_no_store: bool = Header(default=False),
+):
     t0 = time.perf_counter()
     sys_prompt = "\n".join(m.content for m in req.messages if m.role == "system")
     users = [m.content for m in req.messages if m.role == "user"]
@@ -124,7 +128,7 @@ async def chat_completions(req: ChatRequest, x_cache_threshold: float | None = H
                         yield sse(cid, req.model, piece)
             yield sse(cid, req.model, done=True)
             metrics.record("MISS", req.model, time.perf_counter() - t0)
-            if full := "".join(chunks).strip():
+            if (full := "".join(chunks).strip()) and not x_cache_no_store:
                 p_est, c_est = max(1, len(prompt) // 4), max(1, len(full) // 4)
                 cache.store(prompt, full, req.model, sys_prompt, req.temperature, req.max_tokens, p_est, c_est, precomputed_embedding=hit["embedding"])
 
@@ -145,7 +149,7 @@ async def chat_completions(req: ChatRequest, x_cache_threshold: float | None = H
         raise HTTPException(status_code=502, detail=f"Provider error: {err}")
 
     metrics.record("MISS", req.model, time.perf_counter() - t0)
-    if ans.strip():
+    if ans.strip() and not x_cache_no_store:
         cache.store(prompt, ans, req.model, sys_prompt, req.temperature, req.max_tokens, p_tok, c_tok, precomputed_embedding=hit["embedding"])
 
     return JSONResponse(content=format_json(req.model, ans, p_tok, c_tok), headers=headers)
