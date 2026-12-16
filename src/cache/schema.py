@@ -39,5 +39,5 @@ def get_cache_index(redis_url: str = "redis://localhost:6379") -> SearchIndex:
 
     # Connect to Redis; overwrite=True cleanly resets the index if dims changed
     index = SearchIndex.from_dict(schema, redis_url=redis_url)
-    index.create(overwrite=True)
+    index.create(overwrite=False)
     return index
